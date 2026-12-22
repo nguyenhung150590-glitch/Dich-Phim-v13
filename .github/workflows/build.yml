@@ -1,0 +1,68 @@
+name: Build APK
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tìm hoặc giải nén mã nguồn
+        id: locate
+        run: |
+          if [ -f "app/build.gradle.kts" ]; then
+            echo "dir=." >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          FOUND=$(find . -maxdepth 3 -path "*/app/build.gradle.kts" | head -n 1)
+          if [ -n "$FOUND" ]; then
+            echo "dir=$(dirname "$(dirname "$FOUND")")" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ZIP=$(find . -maxdepth 1 -name "*.zip" | head -n 1)
+          if [ -n "$ZIP" ]; then
+            unzip -o "$ZIP" -d _src
+            FOUND=$(find _src -maxdepth 4 -path "*/app/build.gradle.kts" | head -n 1)
+            if [ -n "$FOUND" ]; then
+              echo "dir=$(dirname "$(dirname "$FOUND")")" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "Không tìm thấy app/build.gradle.kts trong repo!" >&2
+          exit 1
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Đóng gói APK
+        run: |
+          cd "${{ steps.locate.outputs.dir }}"
+          gradle assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/DichPhim.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DichPhim-apk
+          path: DichPhim.apk
+
+      - name: Đưa APK lên nhánh "apk" để tải thẳng
+        run: |
+          rm -rf /tmp/apk && mkdir -p /tmp/apk
+          cp DichPhim.apk /tmp/apk/
+          cd /tmp/apk
+          git init -q -b apk
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add DichPhim.apk
+          git commit -q -m "APK v1.3 từ ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" apk
